@@ -40,7 +40,34 @@ def iter_minibatches(
     generator: Optional[torch.Generator] = None,
     device: Optional[torch.device] = None,
 ) -> Iterator[RolloutBatch]:
-    del batch, minibatch_size, shuffle, generator, device
     # TODO(student): iterate over the rollout in minibatches, optionally shuffling the row indices,
     # and yield RolloutBatch objects containing the selected subset.
-    raise NotImplementedError("Implement iter_minibatches in the student starter.")
+    # - Let N = batch.input_ids.shape[0] be the number of sampled completions.
+    # - If shuffle=True, permute indices with torch.randperm using the provided generator.
+    # - Otherwise iterate in the original order 0, 1, ..., N-1.
+    # - Slice ALL tensor fields consistently with the same minibatch indices.
+    # - Keep task_names / completion_texts aligned with the same indices when present.
+    # - If device is not None, move the minibatch to that device before yielding.
+    N = batch.input_ids.shape[0]
+    if shuffle:
+        indices = torch.randperm(N, generator=generator)
+    else:
+        indices = torch.arange(N)
+
+    for start in range(0, N, minibatch_size):
+        idx = indices[start : start + minibatch_size]
+        miniBatch = RolloutBatch(
+            input_ids=batch.input_ids[idx],
+            attention_mask=batch.attention_mask[idx],
+            completion_mask=batch.completion_mask[idx],
+            old_logprobs=batch.old_logprobs[idx],
+            ref_logprobs=batch.ref_logprobs[idx],
+            rewards=batch.rewards[idx],
+            advantages=batch.advantages[idx],
+            task_names=[batch.task_names[i] for i in idx.tolist()] if batch.task_names is not None else None,
+            completion_texts=[batch.completion_texts[i] for i in idx.tolist()] if batch.completion_texts is not None else None,
+        )
+        if device is not None:
+            yield miniBatch.to(device)
+        else:
+            yield miniBatch

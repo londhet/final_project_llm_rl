@@ -209,12 +209,26 @@ def _compute_group_advantages(
     *,
     divide_by_std: bool,
 ) -> torch.Tensor:
-    del eps
     # TODO(student): compute one scalar advantage per sampled completion by grouping rewards
     # into prompt-wise batches of size `group_size`, subtracting the group mean, and optionally
     # dividing by the group standard deviation when `divide_by_std=True`.
-    raise NotImplementedError("Implement _compute_group_advantages in the student starter.")
-
+    if rewards.ndim != 1:
+        raise ValueError(f"rewards must be rank-1, got shape {tuple(rewards.shape)}")
+    if group_size <= 0:
+        raise ValueError(f"group_size must be >= 1, got {group_size}")
+    n = int(rewards.shape[0])
+    if n == 0:
+        raise ValueError("rewards must be non-empty")
+    if (n % group_size) != 0:
+        raise ValueError(
+            f"rewards length ({n}) must be divisible by group_size ({group_size})"
+        )
+    grouped = rewards.view(n // group_size, group_size)
+    centered = grouped - grouped.mean(dim=1, keepdim=True)
+    if divide_by_std:
+        std = grouped.std(dim=1, keepdim=True, unbiased=False)
+        centered = centered / (std + float(eps))
+    return centered.reshape(n)
 
 def _build_online_algo(cfg: OnlineRMGRPOConfig):
     algo_cfg = AlgoConfig(
@@ -239,7 +253,11 @@ def _build_online_algo(cfg: OnlineRMGRPOConfig):
 def _algo_divides_advantages_by_std(algo: str) -> bool:
     # TODO(student): return True for the algorithms that use group-standard-deviation
     # normalization and False for the algorithms that intentionally avoid it.
-    raise NotImplementedError("Implement _algo_divides_advantages_by_std in the student starter.")
+    if algo in {"grpo", "gspo"}:
+        return True
+    if algo in {"dr_grpo", "drgrpo"}:
+        return False
+    raise ValueError(f"Unsupported algo for advantage scaling: {algo}")
 
 
 def _normalize_completion_for_reward_scoring(text: str) -> str:
