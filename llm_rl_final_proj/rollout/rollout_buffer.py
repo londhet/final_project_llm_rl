@@ -50,7 +50,15 @@ def iter_minibatches(
     # - If device is not None, move the minibatch to that device before yielding.
     N = batch.input_ids.shape[0]
     if shuffle:
-        indices = torch.randperm(N, generator=generator)
+        try:
+            indices = torch.randperm(N, generator=generator)
+        except RuntimeError as exc:
+            if "Expected a 'cpu' device type for generator" not in str(exc):
+                raise
+            cpu_generator = torch.Generator(device="cpu")
+            if generator is not None:
+                cpu_generator.manual_seed(generator.initial_seed())
+            indices = torch.randperm(N, generator=cpu_generator)
     else:
         indices = torch.arange(N)
 
