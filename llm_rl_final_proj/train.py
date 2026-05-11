@@ -21,6 +21,7 @@ from llm_rl_final_proj.data.ultrafeedback import (
 )
 from llm_rl_final_proj.models.load import load_lora_policy_model_and_tokenizer
 from llm_rl_final_proj.offline import (
+    PreferenceBatch,
     PreferenceCollator,
     compute_offline_preference_loss,
     evaluate_preference_dataset,
@@ -55,6 +56,7 @@ def parse_args() -> TrainConfig:
         default=TrainConfig.algo,
         choices=[
             "dpo",
+            "dpo_conf",
             "ipo",
             "aot",
         ],
@@ -73,6 +75,22 @@ def parse_args() -> TrainConfig:
     ap.add_argument("--max_grad_norm", type=float, default=TrainConfig.max_grad_norm)
 
     ap.add_argument("--beta", type=float, default=TrainConfig.beta)
+    ap.add_argument("--conf_weight_floor", type=float, default=TrainConfig.conf_weight_floor)
+    ap.add_argument(
+        "--conf_weight_confidence_coeff",
+        type=float,
+        default=TrainConfig.conf_weight_confidence_coeff,
+    )
+    ap.add_argument(
+        "--conf_weight_strength_coeff",
+        type=float,
+        default=TrainConfig.conf_weight_strength_coeff,
+    )
+    ap.add_argument(
+        "--conf_weight_quality_coeff",
+        type=float,
+        default=TrainConfig.conf_weight_quality_coeff,
+    )
 
     ap.add_argument("--max_prompt_tokens", type=int, default=TrainConfig.max_prompt_tokens)
     ap.add_argument("--max_response_tokens", type=int, default=TrainConfig.max_response_tokens)
@@ -181,6 +199,38 @@ def _make_generation_markdown(rows: List[Dict[str, Any]], max_chars: int) -> str
     return "\n".join(parts)
 
 
+def _compute_confidence_aware_example_weights(
+    batch: PreferenceBatch,
+    *,
+    floor: float,
+    confidence_coeff: float,
+    strength_coeff: float,
+    quality_coeff: float,
+) -> tuple[torch.Tensor, Dict[str, float]]:
+    floor = float(min(max(floor, 0.0), 1.0))
+    coeff_sum = float(confidence_coeff + strength_coeff + quality_coeff)
+    if coeff_sum <= 0.0:
+        confidence_coeff, strength_coeff, quality_coeff = 1.0, 0.0, 0.0
+        coeff_sum = 1.0
+    confidence_coeff /= coeff_sum
+    strength_coeff /= coeff_sum
+    quality_coeff /= coeff_sum
+
+    # Fields are already on device after batch.to(device).
+    conf = batch.avg_confidence.clamp(0.0, 1.0)
+    pref_strength = ((batch.avg_preference_strength - 1.0) / 4.0).clamp(0.0, 1.0)
+    quality = ((batch.avg_training_quality - 1.0) / 4.0).clamp(0.0, 1.0)
+    clarity = (confidence_coeff * conf) + (strength_coeff * pref_strength) + (quality_coeff * quality)
+    weights = floor + (1.0 - floor) * clarity
+    metrics = {
+        "preference/confidence_aware_floor": floor,
+        "preference/confidence_aware_clarity_mean": float(clarity.detach().mean().item()),
+        "preference/confidence_aware_clarity_min": float(clarity.detach().min().item()),
+        "preference/confidence_aware_clarity_max": float(clarity.detach().max().item()),
+    }
+    return weights, metrics
+
+
 def main() -> None:
     cfg = parse_args()
     set_seed(cfg.seed)
@@ -280,7 +330,7 @@ def main() -> None:
         step=0,
     )
 
-    need_reference = cfg.algo in {"dpo", "ipo", "aot"}
+    need_reference = cfg.algo in {"dpo", "dpo_conf", "ipo", "aot"}
 
     def run_eval(step: int, phase: str) -> Dict[str, float]:
         model.eval()
@@ -356,13 +406,25 @@ def main() -> None:
                 batch=batch,
                 need_reference=need_reference,
             )
+            example_weights = None
+            conf_metrics: Dict[str, float] = {}
+            if cfg.algo == "dpo_conf":
+                example_weights, conf_metrics = _compute_confidence_aware_example_weights(
+                    batch,
+                    floor=cfg.conf_weight_floor,
+                    confidence_coeff=cfg.conf_weight_confidence_coeff,
+                    strength_coeff=cfg.conf_weight_strength_coeff,
+                    quality_coeff=cfg.conf_weight_quality_coeff,
+                )
             loss_out = compute_offline_preference_loss(
                 algo=cfg.algo,
                 beta=cfg.beta,
                 policy_scores=policy_scores,
                 reference_scores=reference_scores,
-                example_weights=None,
+                example_weights=example_weights,
             )
+            if conf_metrics:
+                loss_out.metrics.update(conf_metrics)
             (loss_out.loss / cfg.grad_accum_steps).backward()
             microbatch_count += 1
 

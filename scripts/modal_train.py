@@ -119,6 +119,7 @@ def _normalize_args(args: tuple[str, ...], *, default_output_dir: str | None = N
     normalized = list(args)
     normalized = _rewrite_path_flag(normalized, "--output_dir", default_relative_if_missing=default_output_dir)
     normalized = _rewrite_path_flag(normalized, "--adapter_path")
+    normalized = _rewrite_path_flag(normalized, "--candidate_adapter_path")
     normalized = _rewrite_path_flag(normalized, "--reward_adapter_path")
     normalized = _rewrite_path_flag(normalized, "--save_json")
     normalized = _rewrite_path_flag(normalized, "--save_preferences_jsonl")
@@ -262,6 +263,12 @@ def _build_policy_vs_base_judge_inputs_entrypoint(*args: str) -> None:
 def _build_policy_submission_entrypoint(*args: str) -> None:
     normalized_args = _normalize_args(args)
     cmd = ["python", "-u", "-m", "llm_rl_final_proj.build_policy_submission", *normalized_args]
+    _run_subprocess_with_periodic_volume_commits(cmd)
+
+
+def _build_policy_submission_rm_rerank_entrypoint(*args: str) -> None:
+    normalized_args = _normalize_args(args)
+    cmd = ["python", "-u", "-m", "llm_rl_final_proj.build_policy_submission_rm_rerank", *normalized_args]
     _run_subprocess_with_periodic_volume_commits(cmd)
 
 
@@ -443,6 +450,20 @@ def build_policy_vs_base_judge_inputs_remote_h200(*args: str) -> None:
 )
 def build_policy_submission_remote(*args: str) -> None:
     _build_policy_submission_entrypoint(*args)
+
+
+@app.function(
+    volumes={VOLUME_PATH: volume},
+    timeout=DEFAULT_TIMEOUT_SECONDS,
+    env=gpu_env,
+    image=image,
+    secrets=function_secrets,
+    gpu="A100-40GB",
+    cpu=DEFAULT_CPU,
+    memory=DEFAULT_MEMORY_MB,
+)
+def build_policy_submission_rm_rerank_remote(*args: str) -> None:
+    _build_policy_submission_rm_rerank_entrypoint(*args)
 
 
 @app.function(

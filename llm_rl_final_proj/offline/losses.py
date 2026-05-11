@@ -54,6 +54,7 @@ def compute_offline_preference_loss(
 
     The student starter only includes the required Part 1 algorithms:
       - dpo
+      - dpo_conf
       - ipo
       - aot
 
@@ -85,6 +86,19 @@ def compute_offline_preference_loss(
         # Hint: compare the policy margin against the frozen reference margin.
         logits = beta * (policy_margin_sum - ref_margin_sum)
         # TODO(student): replace this with the DPO logistic loss.
+        losses = -1 * F.logsigmoid(logits)
+        metrics.update(
+            {
+                "preference/reference_margin_sum_mean": float(ref_margin_sum.detach().mean().item()),
+                "preference/reference_corrected_margin_mean": float(logits.detach().mean().item()),
+                "preference/reference_corrected_accuracy": float((logits.detach() > 0).float().mean().item()),
+            }
+        )
+    elif algo == "dpo_conf":
+        if reference_scores is None:
+            raise ValueError("dpo_conf requires reference scores.")
+        ref_margin_sum = reference_scores.chosen_logp_sum - reference_scores.rejected_logp_sum
+        logits = beta * (policy_margin_sum - ref_margin_sum)
         losses = -1 * F.logsigmoid(logits)
         metrics.update(
             {

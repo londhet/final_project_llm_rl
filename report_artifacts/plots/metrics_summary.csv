@@ -1,0 +1,5 @@
+method,final_eval_step,final_eval_rm_pair_accuracy,final_eval_rm_margin_mean,final_ref_corrected_pref_acc,final_ref_corrected_pref_margin,final_rollout_rm_score_mean,final_approx_kl,final_completion_mean_tokens
+reward_model_v1,445.0,0.828125,5.03125,,,,,
+aot_v2_new,890.0,,,0.7734375,36.41971206665039,,,
+grpo_v1,,,,,,-2.04327392578125,0.010435698612127453,172.765625
+drgrpo_v1,,,,,,-1.2527618408203125,0.02251970599172637,148.84375

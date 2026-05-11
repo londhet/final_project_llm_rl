@@ -28,6 +28,10 @@ class TrainConfig:
     max_grad_norm: float = 1.0
 
     beta: float = 0.1
+    conf_weight_floor: float = 0.25
+    conf_weight_confidence_coeff: float = 0.6
+    conf_weight_strength_coeff: float = 0.25
+    conf_weight_quality_coeff: float = 0.15
 
     max_prompt_tokens: int = 700
     max_response_tokens: int = 512
