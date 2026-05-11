@@ -19,7 +19,7 @@ from llm_rl_final_proj.models.load import (
     load_reward_model_and_tokenizer,
 )
 from llm_rl_final_proj.offline.evaluation import generate_samples, summarize_generation_rows
-from llm_rl_final_proj.reward_model.evaluation import score_prompt_response_pairs
+from llm_rl_final_proj.reward_model.evaluation import score_ensemble_prompt_response_pairs
 from llm_rl_final_proj.rl.base import AlgoConfig
 from llm_rl_final_proj.rl.dr_grpo import DrGRPO
 from llm_rl_final_proj.rl.gspo import GSPO
@@ -44,6 +44,10 @@ class OnlineRMGRPOConfig:
     model_name: str = "Qwen/Qwen2.5-1.5B-Instruct"
     reward_model_name: str = "Qwen/Qwen2.5-1.5B-Instruct"
     reward_adapter_path: str = ""
+    # Ensemble: comma-separated adapter paths. When non-empty, overrides reward_adapter_path.
+    reward_adapter_paths: str = ""
+    ensemble_aggregation: str = "lcb"
+    lcb_lambda: float = 1.0
     dataset_name: str = "HuggingFaceH4/ultrafeedback_binarized"
     train_split: str = "train_gen"
     eval_split: str = "test_gen"
@@ -113,7 +117,12 @@ def parse_args() -> OnlineRMGRPOConfig:
     )
     ap.add_argument("--model_name", type=str, default=OnlineRMGRPOConfig.model_name)
     ap.add_argument("--reward_model_name", type=str, default=OnlineRMGRPOConfig.reward_model_name)
-    ap.add_argument("--reward_adapter_path", type=str, required=True)
+    ap.add_argument("--reward_adapter_path", type=str, default=OnlineRMGRPOConfig.reward_adapter_path)
+    ap.add_argument("--reward_adapter_paths", type=str, default=OnlineRMGRPOConfig.reward_adapter_paths,
+                    help="Comma-separated list of adapter dirs for ensemble. Overrides --reward_adapter_path.")
+    ap.add_argument("--ensemble_aggregation", type=str, default=OnlineRMGRPOConfig.ensemble_aggregation,
+                    choices=["mean", "min", "lcb"])
+    ap.add_argument("--lcb_lambda", type=float, default=OnlineRMGRPOConfig.lcb_lambda)
     ap.add_argument("--dataset_name", type=str, default=OnlineRMGRPOConfig.dataset_name)
     ap.add_argument("--train_split", type=str, default=OnlineRMGRPOConfig.train_split)
     ap.add_argument("--eval_split", type=str, default=OnlineRMGRPOConfig.eval_split)
@@ -320,8 +329,9 @@ def evaluate_policy_with_reward_model(
     *,
     policy_model: PolicyModel,
     policy_tokenizer,
-    reward_model: RewardModel,
-    reward_tokenizer,
+    reward_ensemble: List,
+    ensemble_aggregation: str,
+    lcb_lambda: float,
     examples: Sequence[GenerationExample],
     device: torch.device,
     max_prompt_tokens: int,
@@ -366,10 +376,11 @@ def evaluate_policy_with_reward_model(
             )
         else:
             has_reference = False
-    rm_scores = score_prompt_response_pairs(
-        reward_model,
-        reward_tokenizer,
+    rm_scores, ensemble_stats = score_ensemble_prompt_response_pairs(
+        reward_ensemble,
         scoring_rows,
+        aggregation=ensemble_aggregation,
+        lcb_lambda=lcb_lambda,
         max_prompt_tokens=max_prompt_tokens,
         max_response_tokens=max_response_tokens,
         per_device_batch_size=generation_batch_size,
@@ -378,11 +389,13 @@ def evaluate_policy_with_reward_model(
     score_tensor = torch.tensor(rm_scores, dtype=torch.float32)
     metrics["eval/rm_score_mean_on_policy_generations"] = float(score_tensor.mean().item())
     metrics["eval/rm_score_std_on_policy_generations"] = float(score_tensor.std(unbiased=False).item())
+    metrics.update({f"eval/{k}": v for k, v in ensemble_stats.items()})
     if has_reference and reference_rows:
-        ref_scores = score_prompt_response_pairs(
-            reward_model,
-            reward_tokenizer,
+        ref_scores, _ = score_ensemble_prompt_response_pairs(
+            reward_ensemble,
             reference_rows,
+            aggregation=ensemble_aggregation,
+            lcb_lambda=lcb_lambda,
             max_prompt_tokens=max_prompt_tokens,
             max_response_tokens=max_response_tokens,
             per_device_batch_size=generation_batch_size,
@@ -406,8 +419,14 @@ def main() -> None:
         raise ValueError(f"--batch_size must be >= 1, got {cfg.batch_size}")
     if cfg.group_size <= 0:
         raise ValueError(f"--group_size must be >= 1, got {cfg.group_size}")
-    if not cfg.reward_adapter_path:
-        raise ValueError("--reward_adapter_path is required")
+
+    # Resolve adapter paths: --reward_adapter_paths (comma-sep) takes priority over --reward_adapter_path.
+    if cfg.reward_adapter_paths.strip():
+        adapter_paths = [p.strip() for p in cfg.reward_adapter_paths.split(",") if p.strip()]
+    elif cfg.reward_adapter_path.strip():
+        adapter_paths = [cfg.reward_adapter_path.strip()]
+    else:
+        raise ValueError("Provide --reward_adapter_path (single) or --reward_adapter_paths (comma-sep ensemble).")
 
     if cfg.wandb_name == OnlineRMGRPOConfig.wandb_name and cfg.algo != OnlineRMGRPOConfig.algo:
         cfg.wandb_name = f"rm_{cfg.algo}"
@@ -451,17 +470,25 @@ def main() -> None:
     policy_model = loaded_policy.model
     policy_tokenizer = loaded_policy.tokenizer
 
-    loaded_reward = load_reward_model_and_tokenizer(
-        cfg.reward_model_name,
-        device=device,
-        dtype=dtype,
-        adapter_path=cfg.reward_adapter_path,
+    reward_ensemble = []
+    for i, ap in enumerate(adapter_paths):
+        loaded_reward = load_reward_model_and_tokenizer(
+            cfg.reward_model_name,
+            device=device,
+            dtype=dtype,
+            adapter_path=ap,
+        )
+        rm = loaded_reward.model
+        rm.eval()
+        for p in rm.parameters():
+            p.requires_grad_(False)
+        reward_ensemble.append((rm, loaded_reward.tokenizer))
+        print(f"[setup] loaded reward model {i + 1}/{len(adapter_paths)}: {ap}")
+
+    print(
+        f"[setup] ensemble size={len(reward_ensemble)} "
+        f"aggregation={cfg.ensemble_aggregation} lcb_lambda={cfg.lcb_lambda}"
     )
-    reward_model = loaded_reward.model
-    reward_tokenizer = loaded_reward.tokenizer
-    reward_model.eval()
-    for p in reward_model.parameters():
-        p.requires_grad_(False)
 
     optimizer = torch.optim.AdamW(
         [p for p in policy_model.parameters() if p.requires_grad],
@@ -506,8 +533,9 @@ def main() -> None:
         metrics, rows, rm_scores = evaluate_policy_with_reward_model(
             policy_model=policy_model,
             policy_tokenizer=policy_tokenizer,
-            reward_model=reward_model,
-            reward_tokenizer=reward_tokenizer,
+            reward_ensemble=reward_ensemble,
+            ensemble_aggregation=cfg.ensemble_aggregation,
+            lcb_lambda=cfg.lcb_lambda,
             examples=eval_examples,
             device=device,
             max_prompt_tokens=cfg.max_prompt_tokens,
@@ -567,10 +595,11 @@ def main() -> None:
                     "response_text": _normalize_completion_for_reward_scoring(completion_text),
                 }
             )
-        reward_scores = score_prompt_response_pairs(
-            reward_model,
-            reward_tokenizer,
+        reward_scores, ensemble_step_stats = score_ensemble_prompt_response_pairs(
+            reward_ensemble,
             reward_rows,
+            aggregation=cfg.ensemble_aggregation,
+            lcb_lambda=cfg.lcb_lambda,
             max_prompt_tokens=cfg.max_prompt_tokens,
             max_response_tokens=cfg.max_response_tokens,
             per_device_batch_size=cfg.reward_batch_size,
@@ -613,6 +642,7 @@ def main() -> None:
             "train/learning_rate": float(optimizer.param_groups[0]["lr"]),
             "time/seconds_since_start": float(time.time() - start_time),
             **train_metrics,
+            **{f"rollout/{k}": v for k, v in ensemble_step_stats.items()},
             **get_cuda_memory_metrics(prefix="train"),
         }
         logger.log(log_metrics, step=step)
