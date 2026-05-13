@@ -148,3 +148,78 @@ uv run modal run --detach scripts/modal_train.py::train_remote -- \
   --wandb_project llm-rl-final-project \
   --wandb_name wildchat_min4_judged_5k_dpo_pushpull_v1
 ```
+
+## Export Methods to Submission JSONL
+
+Use deterministic decoding for exports (`temperature=0.0`, `top_p=1.0`).
+
+### Part 1 Offline Exports
+
+#### DPO (`dpo.jsonl`)
+```bash
+uv run modal run scripts/modal_train.py::build_policy_submission_remote -- \
+  --model_name Qwen/Qwen2.5-1.5B-Instruct \
+  --adapter_path /vol/runs/wildchat_min4_judged_5k_dpo_beta01_v1/checkpoints/step_000100/adapter \
+  --prompts_jsonl /root/project/public_eval/public_test_gen_prompts_128.jsonl \
+  --output_jsonl /vol/submissions/dpo.jsonl \
+  --max_prompt_tokens 700 \
+  --max_new_tokens 256 \
+  --temperature 0.0 \
+  --top_p 1.0
+```
+
+#### IPO (`ipo.jsonl`)
+```bash
+uv run modal run scripts/modal_train.py::build_policy_submission_remote -- \
+  --model_name Qwen/Qwen2.5-1.5B-Instruct \
+  --adapter_path /vol/runs/wildchat_min4_judged_5k_ipo_v1/checkpoints/step_000300/adapter \
+  --prompts_jsonl /root/project/public_eval/public_test_gen_prompts_128.jsonl \
+  --output_jsonl /vol/submissions/ipo.jsonl \
+  --max_prompt_tokens 700 \
+  --max_new_tokens 256 \
+  --temperature 0.0 \
+  --top_p 1.0
+```
+
+#### AOT (`aot.jsonl`)
+```bash
+uv run modal run scripts/modal_train.py::build_policy_submission_remote -- \
+  --model_name Qwen/Qwen2.5-1.5B-Instruct \
+  --adapter_path /vol/runs/wildchat_min4_judged_5k_aot_beta02_v1/checkpoints/step_000550/adapter \
+  --prompts_jsonl /root/project/public_eval/public_test_gen_prompts_128.jsonl \
+  --output_jsonl /vol/submissions/aot.jsonl \
+  --max_prompt_tokens 700 \
+  --max_new_tokens 256 \
+  --temperature 0.0 \
+  --top_p 1.0
+```
+
+### Part 2 Offline Exports
+
+Replace `<step>` with the checkpoint you want to export.
+
+#### DPO-LS (`offline_best_dpo_ls.jsonl`)
+```bash
+uv run modal run scripts/modal_train.py::build_policy_submission_remote -- \
+  --model_name Qwen/Qwen2.5-1.5B-Instruct \
+  --adapter_path /vol/runs/wildchat_min4_judged_5k_dpo_ls_v1/checkpoints/<step>/adapter \
+  --prompts_jsonl /root/project/public_eval/public_test_gen_prompts_128.jsonl \
+  --output_jsonl /vol/submissions/offline_best_dpo_ls.jsonl \
+  --max_prompt_tokens 700 \
+  --max_new_tokens 256 \
+  --temperature 0.0 \
+  --top_p 1.0
+```
+
+#### DPO Push-Pull (`offline_best_dpo_pushpull.jsonl`)
+```bash
+uv run modal run scripts/modal_train.py::build_policy_submission_remote -- \
+  --model_name Qwen/Qwen2.5-1.5B-Instruct \
+  --adapter_path /vol/runs/wildchat_min4_judged_5k_dpo_pushpull_v1/checkpoints/<step>/adapter \
+  --prompts_jsonl /root/project/public_eval/public_test_gen_prompts_128.jsonl \
+  --output_jsonl /vol/submissions/offline_best_dpo_pushpull.jsonl \
+  --max_prompt_tokens 700 \
+  --max_new_tokens 256 \
+  --temperature 0.0 \
+  --top_p 1.0
+```
