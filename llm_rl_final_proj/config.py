@@ -13,7 +13,7 @@ class TrainConfig:
     output_dir: str = "runs/default"
 
     seed: int = 0
-    algo: str = "dpo"  # dpo | ipo | aot
+    algo: str = "dpo"  # dpo | dpo_conf | dpo_ls | dpo_pushpull | max_margin | ipo | aot
     num_train_epochs: float = 1.0
     max_steps: int = 0  # 0 means no explicit cap; iterate over epochs.
 
@@ -28,6 +28,10 @@ class TrainConfig:
     max_grad_norm: float = 1.0
 
     beta: float = 0.1
+    label_smoothing: float = 0.05
+    pushpull_chosen_weight: float = 0.5
+    pushpull_rejected_weight: float = 0.5
+    max_margin_target: float = 0.0
     conf_weight_floor: float = 0.25
     conf_weight_confidence_coeff: float = 0.6
     conf_weight_strength_coeff: float = 0.25

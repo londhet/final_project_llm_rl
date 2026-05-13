@@ -1,1 +1,28 @@
-/*.pdf
+# OS/editor noise
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Python/cache/env
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.pytest_cache/
+.mypy_cache/
+
+# Local artifacts and exports
+*.pdf
+*.zip
+checkpoints/
+exports/
+report_artifacts/
+analysis_metrics/
+student_autograder_results.json
+
+# Local/generated submission bundles
+llm_rl_final_proj_public_submission/
+
+# Keep dataset and eval data out of version control by default
+dataset/

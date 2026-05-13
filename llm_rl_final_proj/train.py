@@ -57,6 +57,9 @@ def parse_args() -> TrainConfig:
         choices=[
             "dpo",
             "dpo_conf",
+            "dpo_ls",
+            "dpo_pushpull",
+            "max_margin",
             "ipo",
             "aot",
         ],
@@ -75,6 +78,10 @@ def parse_args() -> TrainConfig:
     ap.add_argument("--max_grad_norm", type=float, default=TrainConfig.max_grad_norm)
 
     ap.add_argument("--beta", type=float, default=TrainConfig.beta)
+    ap.add_argument("--label_smoothing", type=float, default=TrainConfig.label_smoothing)
+    ap.add_argument("--pushpull_chosen_weight", type=float, default=TrainConfig.pushpull_chosen_weight)
+    ap.add_argument("--pushpull_rejected_weight", type=float, default=TrainConfig.pushpull_rejected_weight)
+    ap.add_argument("--max_margin_target", type=float, default=TrainConfig.max_margin_target)
     ap.add_argument("--conf_weight_floor", type=float, default=TrainConfig.conf_weight_floor)
     ap.add_argument(
         "--conf_weight_confidence_coeff",
@@ -330,7 +337,7 @@ def main() -> None:
         step=0,
     )
 
-    need_reference = cfg.algo in {"dpo", "dpo_conf", "ipo", "aot"}
+    need_reference = cfg.algo in {"dpo", "dpo_conf", "dpo_ls", "dpo_pushpull", "ipo", "aot"}
 
     def run_eval(step: int, phase: str) -> Dict[str, float]:
         model.eval()
@@ -422,6 +429,10 @@ def main() -> None:
                 policy_scores=policy_scores,
                 reference_scores=reference_scores,
                 example_weights=example_weights,
+                label_smoothing=cfg.label_smoothing,
+                pushpull_chosen_weight=cfg.pushpull_chosen_weight,
+                pushpull_rejected_weight=cfg.pushpull_rejected_weight,
+                max_margin_target=cfg.max_margin_target,
             )
             if conf_metrics:
                 loss_out.metrics.update(conf_metrics)

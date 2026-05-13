@@ -49,12 +49,19 @@ def compute_offline_preference_loss(
     policy_scores: SequenceScores,
     reference_scores: SequenceScores | None,
     example_weights: torch.Tensor | None = None,
+    label_smoothing: float = 0.0,
+    pushpull_chosen_weight: float = 0.5,
+    pushpull_rejected_weight: float = 0.5,
+    max_margin_target: float = 0.0,
 ) -> OfflineLossOutput:
     """Compute the Part 1 offline preference loss.
 
     The student starter only includes the required Part 1 algorithms:
       - dpo
       - dpo_conf
+      - dpo_ls
+      - dpo_pushpull
+      - max_margin
       - ipo
       - aot
 
@@ -94,6 +101,52 @@ def compute_offline_preference_loss(
                 "preference/reference_corrected_accuracy": float((logits.detach() > 0).float().mean().item()),
             }
         )
+    elif algo == "dpo_ls":
+        if reference_scores is None:
+            raise ValueError("dpo_ls requires reference scores.")
+        ref_margin_sum = reference_scores.chosen_logp_sum - reference_scores.rejected_logp_sum
+        logits = beta * (policy_margin_sum - ref_margin_sum)
+        eps = float(min(max(label_smoothing, 0.0), 0.5))
+        losses = -((1.0 - eps) * F.logsigmoid(logits) + eps * F.logsigmoid(-logits))
+        metrics.update(
+            {
+                "preference/reference_margin_sum_mean": float(ref_margin_sum.detach().mean().item()),
+                "preference/reference_corrected_margin_mean": float(logits.detach().mean().item()),
+                "preference/reference_corrected_accuracy": float((logits.detach() > 0).float().mean().item()),
+                "preference/label_smoothing": eps,
+            }
+        )
+    elif algo == "dpo_pushpull":
+        if reference_scores is None:
+            raise ValueError("dpo_pushpull requires reference scores.")
+        chosen_adv = beta * (policy_scores.chosen_logp_sum - reference_scores.chosen_logp_sum)
+        rejected_adv = beta * (reference_scores.rejected_logp_sum - policy_scores.rejected_logp_sum)
+
+        chosen_w = max(0.0, float(pushpull_chosen_weight))
+        rejected_w = max(0.0, float(pushpull_rejected_weight))
+        w_sum = chosen_w + rejected_w
+        if w_sum <= 0.0:
+            chosen_w, rejected_w, w_sum = 0.5, 0.5, 1.0
+        chosen_w /= w_sum
+        rejected_w /= w_sum
+
+        loss_chosen = -F.logsigmoid(chosen_adv)
+        loss_rejected = -F.logsigmoid(rejected_adv)
+        losses = chosen_w * loss_chosen + rejected_w * loss_rejected
+
+        ref_margin_sum = reference_scores.chosen_logp_sum - reference_scores.rejected_logp_sum
+        logits = beta * (policy_margin_sum - ref_margin_sum)
+        metrics.update(
+            {
+                "preference/reference_margin_sum_mean": float(ref_margin_sum.detach().mean().item()),
+                "preference/reference_corrected_margin_mean": float(logits.detach().mean().item()),
+                "preference/reference_corrected_accuracy": float((logits.detach() > 0).float().mean().item()),
+                "preference/pushpull_chosen_weight": chosen_w,
+                "preference/pushpull_rejected_weight": rejected_w,
+                "preference/pushpull_chosen_adv_mean": float(chosen_adv.detach().mean().item()),
+                "preference/pushpull_rejected_adv_mean": float(rejected_adv.detach().mean().item()),
+            }
+        )
     elif algo == "dpo_conf":
         if reference_scores is None:
             raise ValueError("dpo_conf requires reference scores.")
@@ -105,6 +158,17 @@ def compute_offline_preference_loss(
                 "preference/reference_margin_sum_mean": float(ref_margin_sum.detach().mean().item()),
                 "preference/reference_corrected_margin_mean": float(logits.detach().mean().item()),
                 "preference/reference_corrected_accuracy": float((logits.detach() > 0).float().mean().item()),
+            }
+        )
+    elif algo == "max_margin":
+        target = float(max_margin_target)
+        logits = policy_margin_sum - target
+        losses = -F.logsigmoid(logits)
+        metrics.update(
+            {
+                "preference/max_margin_target": target,
+                "preference/max_margin_logit_mean": float(logits.detach().mean().item()),
+                "preference/max_margin_accuracy": float((logits.detach() > 0).float().mean().item()),
             }
         )
     elif algo == "ipo":
